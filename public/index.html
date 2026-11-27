@@ -3330,12 +3330,20 @@ function renderMonth(tabKey) {
   const weeks = getWeeksInMonth(year, month);
   const searchTerm = SEARCH.value || '';
 
-  // 1) Schedule por máquina — scheduler unificado com cursor contínuo entre semanas
-  // Inclui a semana anterior à primeira do mês para apanhar overflows
+  // 1) Schedule por máquina — scheduler unificado com cursor contínuo entre semanas.
+  // IMPORTANTE: prependemos 8 SEMANAS PRÉVIAS, não apenas 1. Caso contrário o cursor
+  // do scheduler no tab Dez (que arranca em W48) é diferente do tab Nov (que arranca
+  // naturalmente em W43..W48), levando a OPs da W49 (Nov→Dez) a aparecerem em horas
+  // diferentes consoante o tab. Testado empiricamente — 6 semanas estabilizam o cursor;
+  // 8 dá margem de segurança para cascatas de OPs grandes com atraso.
   const weeksExt = (() => {
     const firstMon = weeks[0].monday;
-    const prev = new Date(firstMon); prev.setDate(prev.getDate() - 7);
-    return [{ key: weekKey(prev), monday: prev }, ...weeks];
+    const prevs = [];
+    for (let i = 8; i >= 1; i--) {
+      const pm = new Date(firstMon); pm.setDate(pm.getDate() - 7 * i);
+      prevs.push({ key: weekKey(pm), monday: pm });
+    }
+    return [...prevs, ...weeks];
   })();
   const schedByMachine = {};
   window._SCHED_BY_MACHINE = schedByMachine;
