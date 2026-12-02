@@ -2953,7 +2953,13 @@ function _calcScheduleCore(machine, weeks) {
       const dayDate = new Date(opWeekStart);
       dayDate.setDate(opWeekStart.getDate() + dayIdx);
       dayDate.setHours(hh, mm, 0, 0);
-      startPoint = dayDate;
+      // FIX 2026-12: respeitar o cursor SEMPRE, mesmo em manual.
+      // Caso contrário, se a OP anterior cascata para além da hora manual,
+      // esta OP arrancava em paralelo (sobreposição temporal impossível).
+      // Com `max(cursor, hora_manual)` a hora manual é respeitada quando o
+      // cursor está antes dela; se o cursor estiver depois (cascata), a OP
+      // manual é empurrada para evitar overlap.
+      startPoint = (cursor.getTime() > dayDate.getTime()) ? cursor : dayDate;
     } else {
       const dayDate = new Date(opWeekStart);
       dayDate.setDate(opWeekStart.getDate() + dayIdx);
