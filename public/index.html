@@ -1205,7 +1205,38 @@ table.excel tbody tr.row-gap.drop-into-gap td { background: #86efac !important; 
       <div class="row">
         <div class="field"><label>Hora Início Real</label><input id="m_hInicioR" type="time"></div>
         <div class="field"><label>Hora Fim Real</label><input id="m_hFimR" type="time"></div>
-        <div class="field"><label>Tempo Atraso <span style="font-size:10px;color:var(--c-muted)">(manual)</span></label><input id="m_tempoAtraso" type="time" title="Formato HH:MM (ex: 00:30)"></div>
+        <div class="field"><label>Tempo Atraso <span style="font-size:10px;color:var(--c-muted)">(auto do registo)</span></label><input id="m_tempoAtraso" type="time" title="Calculado a partir do registo hora-a-hora. Pode editar manualmente."></div>
+      </div>
+      <!-- Registo hora-a-hora — só visível em Produção, aparece quando hInicioR está preenchido -->
+      <div id="m_hourlyLogSection" style="display:none; margin-top:10px; padding:10px; border:1px dashed var(--c-primary); border-radius:4px; background:#fff8e1">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px">
+          <strong style="font-size:12px">📊 Registo Hora-a-Hora</strong>
+          <button type="button" class="btn secondary" style="padding:3px 10px; font-size:11px" onclick="addHourLogRow()">+ Adicionar hora</button>
+        </div>
+        <div style="font-size:10px; color:var(--c-muted); margin-bottom:6px">
+          Introduza a quantidade produzida em cada hora. Se for inferior à capacidade esperada (<span id="m_hourlyLog_krH">—</span> rolhas/h), o atraso é calculado automaticamente.
+        </div>
+        <table id="m_hourlyLog_table" style="width:100%; font-size:11px; border-collapse:collapse">
+          <thead>
+            <tr style="background:var(--c-subheader)">
+              <th style="padding:4px 6px; text-align:left">Hora</th>
+              <th style="padding:4px 6px; text-align:right">Qtd esperada</th>
+              <th style="padding:4px 6px; text-align:right">Qtd produzida</th>
+              <th style="padding:4px 6px; text-align:right">Atraso</th>
+              <th style="width:30px"></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+          <tfoot>
+            <tr style="font-weight:bold; background:var(--c-subheader)">
+              <td style="padding:4px 6px">Total</td>
+              <td style="padding:4px 6px; text-align:right" id="m_hourlyLog_totalExp">—</td>
+              <td style="padding:4px 6px; text-align:right" id="m_hourlyLog_totalReal">—</td>
+              <td style="padding:4px 6px; text-align:right" id="m_hourlyLog_totalAtraso">—</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
       <div class="field"><label>Colaborador</label><input id="m_colaborador" type="text"></div>
       <div class="field"><label>Observações</label><textarea id="m_obs" rows="2"></textarea></div>
@@ -4594,6 +4625,8 @@ function openModal(op, segDayKey) {
   deleteBtn.style.display = isNewOp ? 'none' : 'inline-block';
   document.getElementById('modal').classList.add('show');
   applyProfileToModal('dens');
+  // Renderizar registo hora-a-hora (Produção)
+  if (typeof renderHourLogTable === 'function') renderHourLogTable();
 }
 function recalcAtrasoInModal() {
   if (!editingOP) {
@@ -4615,6 +4648,153 @@ function onInicioModeChange() {
   if (!sel || !wrap) return;
   wrap.style.display = (sel.value === 'manual') ? '' : 'none';
 }
+// ============================================================
+// Registo Hora-a-Hora (Produção)
+// ============================================================
+// Estrutura: op.realPorDia[dayKey].hourLog = [
+//   { hora: '08:00', qtyExp: 4500, qtyReal: 4000, atrasoMin: 7 }, ...
+// ]
+// Se não houver segDayKey (modal sem segmento específico), guarda em op.hourLog
+// e o atraso total vai para op.tempoAtraso.
+
+function _hourlyLog_krH() {
+  if (!editingOP || !editingOP.maquina) return 0;
+  const cap = SETTINGS.capacidades && SETTINGS.capacidades[editingOP.maquina];
+  return cap && cap.krH ? Math.round(cap.krH) : 0;
+}
+
+function _hourlyLog_getContainer() {
+  // Devolve o array hourLog activo — do segmento se segDayKey, senão da OP
+  if (!editingOP) return null;
+  if (editingSegDayKey) {
+    if (!editingOP.realPorDia) editingOP.realPorDia = {};
+    if (!editingOP.realPorDia[editingSegDayKey]) editingOP.realPorDia[editingSegDayKey] = {};
+    const slot = editingOP.realPorDia[editingSegDayKey];
+    if (!Array.isArray(slot.hourLog)) slot.hourLog = [];
+    return slot.hourLog;
+  }
+  if (!Array.isArray(editingOP.hourLog)) editingOP.hourLog = [];
+  return editingOP.hourLog;
+}
+
+function _hourlyLog_shouldShow() {
+  // Visível em Produção quando hInicioR está preenchido
+  if (!isProducao()) return false;
+  const hIni = (document.getElementById('m_hInicioR').value || '').trim();
+  return /^\d{2}:\d{2}$/.test(hIni);
+}
+
+function _hourlyLog_nextHour() {
+  // Próxima hora a adicionar: se já há entradas, usa última + 1h. Senão usa hIniR.
+  const log = _hourlyLog_getContainer() || [];
+  if (log.length > 0) {
+    const last = log[log.length - 1].hora;
+    const [h, m] = last.split(':').map(Number);
+    const next = new Date(2000, 0, 1, h + 1, m);
+    return String(next.getHours()).padStart(2, '0') + ':' + String(next.getMinutes()).padStart(2, '0');
+  }
+  const hIni = (document.getElementById('m_hInicioR').value || '').trim();
+  return /^\d{2}:\d{2}$/.test(hIni) ? hIni : '08:00';
+}
+
+function addHourLogRow(hora, qtyReal) {
+  const log = _hourlyLog_getContainer();
+  if (!log) return;
+  const krH = _hourlyLog_krH();
+  const h = hora || _hourlyLog_nextHour();
+  const qExp = krH;
+  const qReal = (qtyReal != null) ? qtyReal : qExp;
+  const atraso = _hourlyLog_calcAtrasoMin(qExp, qReal, krH);
+  log.push({ hora: h, qtyExp: qExp, qtyReal: qReal, atrasoMin: atraso });
+  renderHourLogTable();
+  _hourlyLog_recomputeTotalAtraso();
+}
+
+function _hourlyLog_calcAtrasoMin(qExp, qReal, krH) {
+  if (!krH || krH <= 0) return 0;
+  const diff = Math.max(0, qExp - qReal);  // só atraso se produziu MENOS
+  return Math.round((diff / krH) * 60);
+}
+
+function _hourlyLog_minToHHMM(min) {
+  if (!min || min <= 0) return '';
+  const h = Math.floor(min / 60), m = min % 60;
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+}
+
+function _hourlyLog_recomputeTotalAtraso() {
+  const log = _hourlyLog_getContainer() || [];
+  const totalMin = log.reduce((sum, r) => sum + (r.atrasoMin || 0), 0);
+  const totalExp = log.reduce((sum, r) => sum + (r.qtyExp || 0), 0);
+  const totalReal = log.reduce((sum, r) => sum + (r.qtyReal || 0), 0);
+  const tExpEl = document.getElementById('m_hourlyLog_totalExp');
+  const tRealEl = document.getElementById('m_hourlyLog_totalReal');
+  const tAtrEl = document.getElementById('m_hourlyLog_totalAtraso');
+  if (tExpEl) tExpEl.textContent = totalExp > 0 ? totalExp.toLocaleString('pt-PT') : '—';
+  if (tRealEl) tRealEl.textContent = totalReal > 0 ? totalReal.toLocaleString('pt-PT') : '—';
+  if (tAtrEl) tAtrEl.textContent = totalMin > 0 ? _hourlyLog_minToHHMM(totalMin) : '—';
+  // Preencher automaticamente o campo "Tempo Atraso" com o total
+  if (log.length > 0) {
+    const atrasoField = document.getElementById('m_tempoAtraso');
+    if (atrasoField) atrasoField.value = _hourlyLog_minToHHMM(totalMin);
+  }
+}
+
+function removeHourLogRow(idx) {
+  const log = _hourlyLog_getContainer();
+  if (!log || idx < 0 || idx >= log.length) return;
+  log.splice(idx, 1);
+  renderHourLogTable();
+  _hourlyLog_recomputeTotalAtraso();
+}
+
+function onHourLogChange(idx, field, value) {
+  const log = _hourlyLog_getContainer();
+  if (!log || !log[idx]) return;
+  if (field === 'hora') log[idx].hora = value;
+  else if (field === 'qtyReal') {
+    const n = parseInt((value||'').replace(/\D/g,''), 10) || 0;
+    log[idx].qtyReal = n;
+    log[idx].atrasoMin = _hourlyLog_calcAtrasoMin(log[idx].qtyExp, n, _hourlyLog_krH());
+    renderHourLogTable();  // re-render para atrasoMin visível
+  }
+  _hourlyLog_recomputeTotalAtraso();
+}
+
+function renderHourLogTable() {
+  const section = document.getElementById('m_hourlyLogSection');
+  const tbody = document.querySelector('#m_hourlyLog_table tbody');
+  const krHSpan = document.getElementById('m_hourlyLog_krH');
+  if (!section || !tbody) return;
+  // Visibilidade
+  section.style.display = _hourlyLog_shouldShow() ? '' : 'none';
+  if (!_hourlyLog_shouldShow()) return;
+  const krH = _hourlyLog_krH();
+  if (krHSpan) krHSpan.textContent = krH > 0 ? krH.toLocaleString('pt-PT') : '—';
+  const log = _hourlyLog_getContainer() || [];
+  tbody.innerHTML = '';
+  log.forEach((row, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td style="padding:3px 6px"><input type="time" value="' + (row.hora||'') + '" style="width:80px;font-size:11px" onchange="onHourLogChange(' + idx + ',\'hora\', this.value)"></td>' +
+      '<td style="padding:3px 6px; text-align:right">' + (row.qtyExp||0).toLocaleString('pt-PT') + '</td>' +
+      '<td style="padding:3px 6px; text-align:right"><input type="number" min="0" step="1" value="' + (row.qtyReal||0) + '" style="width:85px;font-size:11px;text-align:right" onchange="onHourLogChange(' + idx + ',\'qtyReal\', this.value)"></td>' +
+      '<td style="padding:3px 6px; text-align:right; color:' + (row.atrasoMin>0?'#c2410c':'var(--c-muted)') + '">' + (row.atrasoMin>0 ? _hourlyLog_minToHHMM(row.atrasoMin) : '—') + '</td>' +
+      '<td><button type="button" title="Remover" style="padding:0 6px; background:transparent; border:0; color:#c2410c; cursor:pointer" onclick="removeHourLogRow(' + idx + ')">✕</button></td>';
+    tbody.appendChild(tr);
+  });
+  _hourlyLog_recomputeTotalAtraso();
+}
+
+// Mostrar / esconder o registo quando hInicioR muda
+document.addEventListener('DOMContentLoaded', () => {
+  const hIniInput = document.getElementById('m_hInicioR');
+  if (hIniInput) {
+    hIniInput.addEventListener('change', renderHourLogTable);
+    hIniInput.addEventListener('input', renderHourLogTable);
+  }
+});
+
 function closeModal() { document.getElementById('modal').classList.remove('show'); editingOP = null; editingSegDayKey = null; }
 
 function saveOP() {
@@ -4718,13 +4898,18 @@ function saveOP() {
     ...(editingSegDayKey
       ? {
           realPorDia: Object.assign({}, (editingOP && editingOP.realPorDia) || {}, {
-            [editingSegDayKey]: {
-              dataIniR: editingSegDayKey,
-              hIniR: get('m_hInicioR'),
-              dataFimR: editingSegDayKey,
-              hFimR: get('m_hFimR'),
-              tempoAtraso: get('m_tempoAtraso')
-            }
+            [editingSegDayKey]: Object.assign(
+              // preservar campos existentes do slot (ex.: hourLog) e sobrescrever só os editáveis
+              {},
+              (editingOP && editingOP.realPorDia && editingOP.realPorDia[editingSegDayKey]) || {},
+              {
+                dataIniR: editingSegDayKey,
+                hIniR: get('m_hInicioR'),
+                dataFimR: editingSegDayKey,
+                hFimR: get('m_hFimR'),
+                tempoAtraso: get('m_tempoAtraso')
+              }
+            )
           }),
           // Preservar campos legacy intactos
           dataInicioR: editingOP ? (editingOP.dataInicioR || '') : '',
@@ -4732,6 +4917,8 @@ function saveOP() {
           dataFimR:    editingOP ? (editingOP.dataFimR || '') : '',
           hFimR:       editingOP ? (editingOP.hFimR || '') : '',
           tempoAtraso: editingOP ? (editingOP.tempoAtraso || '') : '',
+          // Preservar hourLog legacy (se existir)
+          hourLog:     editingOP ? (editingOP.hourLog || []) : [],
         }
       : {
           realPorDia: (editingOP && editingOP.realPorDia) || {},
@@ -4740,6 +4927,8 @@ function saveOP() {
           dataFimR: (editingOP && editingOP._calcFimP_date) ? editingOP._calcFimP_date : (editingOP && editingOP.dataFimR ? editingOP.dataFimR : fmtDate(new Date())),
           hFimR: get('m_hFimR'),
           tempoAtraso: document.getElementById('m_tempoAtraso').value || '',
+          // Preservar hourLog (foi mutado directamente no editingOP via addHourLogRow)
+          hourLog: (editingOP && Array.isArray(editingOP.hourLog)) ? editingOP.hourLog : [],
         }
     ),
     obs: get('m_obs'),
