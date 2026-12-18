@@ -1420,15 +1420,28 @@ const DENS_DEFAULT_DATA = [
 // Tabs mensais: m05..m12 (Mai a Dez de 2026). Cada tab mostra as semanas desse mês,
 // com duas zonas empilhadas (Maq 1 - Linha 9 + Maq 3 - Linha 10) por bloco semanal.
 const MONTHLY_TABS = [
-  { key: 'm05', label: 'Maio 2026',     month: 4  },
-  { key: 'm06', label: 'Junho 2026',    month: 5  },
-  { key: 'm07', label: 'Julho 2026',    month: 6  },
-  { key: 'm08', label: 'Agosto 2026',   month: 7  },
-  { key: 'm09', label: 'Setembro 2026', month: 8  },
-  { key: 'm10', label: 'Outubro 2026',  month: 9  },
-  { key: 'm11', label: 'Novembro 2026', month: 10 },
-  { key: 'm12', label: 'Dezembro 2026', month: 11 },
+  { key: 'm05',    label: 'Maio 2026',     month: 4,  year: 2026 },
+  { key: 'm06',    label: 'Junho 2026',    month: 5,  year: 2026 },
+  { key: 'm07',    label: 'Julho 2026',    month: 6,  year: 2026 },
+  { key: 'm08',    label: 'Agosto 2026',   month: 7,  year: 2026 },
+  { key: 'm09',    label: 'Setembro 2026', month: 8,  year: 2026 },
+  { key: 'm10',    label: 'Outubro 2026',  month: 9,  year: 2026 },
+  { key: 'm11',    label: 'Novembro 2026', month: 10, year: 2026 },
+  { key: 'm12',    label: 'Dezembro 2026', month: 11, year: 2026 },
+  { key: 'y27m01', label: 'Janeiro 2027',  month: 0,  year: 2027 },
+  { key: 'y27m02', label: 'Fevereiro 2027',month: 1,  year: 2027 },
+  { key: 'y27m03', label: 'Março 2027',    month: 2,  year: 2027 },
+  { key: 'y27m04', label: 'Abril 2027',    month: 3,  year: 2027 },
+  { key: 'y27m05', label: 'Maio 2027',     month: 4,  year: 2027 },
+  { key: 'y27m06', label: 'Junho 2027',    month: 5,  year: 2027 },
+  { key: 'y27m07', label: 'Julho 2027',    month: 6,  year: 2027 },
+  { key: 'y27m08', label: 'Agosto 2027',   month: 7,  year: 2027 },
+  { key: 'y27m09', label: 'Setembro 2027', month: 8,  year: 2027 },
+  { key: 'y27m10', label: 'Outubro 2027',  month: 9,  year: 2027 },
+  { key: 'y27m11', label: 'Novembro 2027', month: 10, year: 2027 },
+  { key: 'y27m12', label: 'Dezembro 2027', month: 11, year: 2027 },
 ];
+// Mantido como fallback para tabs 2026 legados sem campo `year`; novos tabs usam t.year
 const MONTHLY_YEAR = 2026;
 const MACHINES = ['Maq 1 - Linha 9', 'Maq 3 - Linha 10'];
 const DENS_ESTADOS = ['Aberto', 'Em Processo', 'Liberada', 'Entregue Logística', 'CSP2-AI por liberar', 'CSP2-AI liberada', 'Terminada', 'Concluída Planeamento'];
@@ -2335,7 +2348,7 @@ function matchesSearch(op, term) {
 
 function getActiveMonth() {
   const t = MONTHLY_TABS.find(t => t.key === ACTIVE_TAB);
-  return t ? { year: MONTHLY_YEAR, month: t.month } : null;
+  return t ? { year: (t.year != null ? t.year : MONTHLY_YEAR), month: t.month } : null;
 }
 
 function formatHitsPill(term) {
@@ -3362,7 +3375,7 @@ function renderMonth(tabKey) {
   const container = document.getElementById('month-mview');
   if (!container) return;
   container.innerHTML = '';
-  const year = MONTHLY_YEAR;
+  const year = (tabDef.year != null) ? tabDef.year : MONTHLY_YEAR;
   const month = tabDef.month;
   const weeks = getWeeksInMonth(year, month);
   const searchTerm = SEARCH.value || '';
@@ -5766,11 +5779,12 @@ function switchTab(which) {
 
 function pickDefaultTab() {
   const now = new Date();
-  if (now.getFullYear() === MONTHLY_YEAR) {
-    const m = MONTHLY_TABS.find(t => t.month === now.getMonth());
-    if (m) return m.key;
-  }
-  return 'm05';
+  const curYear = now.getFullYear(), curMonth = now.getMonth();
+  // Procura tab exacto para o mês/ano actual
+  const exact = MONTHLY_TABS.find(t => (t.year != null ? t.year : MONTHLY_YEAR) === curYear && t.month === curMonth);
+  if (exact) return exact.key;
+  // Fallback: último tab disponível
+  return MONTHLY_TABS[MONTHLY_TABS.length - 1].key;
 }
 
 // Re-render global do app
@@ -6110,7 +6124,7 @@ function updateMonthLabel() {
   const t = MONTHLY_TABS.find(t => t.key === ACTIVE_TAB);
   const el = document.getElementById('month-label');
   if (!el) return;
-  if (t) el.textContent = (MONTHS_PT_LONG[t.month] || '') + ' ' + MONTHLY_YEAR;
+  if (t) el.textContent = (MONTHS_PT_LONG[t.month] || '') + ' ' + ((t.year != null) ? t.year : MONTHLY_YEAR);
   else el.textContent = '—';
   const idx = MONTHLY_TABS.findIndex(x => x.key === ACTIVE_TAB);
   const btns = document.querySelectorAll('.month-nav button');
